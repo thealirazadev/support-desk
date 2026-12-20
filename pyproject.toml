@@ -1,0 +1,65 @@
+[project]
+name = "support-desk"
+version = "0.1.0"
+description = "Customer support agents: triage, grounded answers, safe read-only actions and human escalation."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+dependencies = [
+    "httpx>=0.28,<1",
+    "pydantic>=2.10,<3",
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.32,<1",
+    "email-validator>=2.2,<3",
+]
+
+[project.scripts]
+support-desk = "support_desk.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9,<10",
+    "pytest-asyncio>=1.3,<2",
+    "pytest-cov>=7,<8",
+    "respx>=0.22,<1",
+    "ruff>=0.14,<1",
+    "mypy>=1.18,<2",
+    "httpx2>=2.18.1",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/support_desk", "src/teamcore"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "S", "RUF"]
+ignore = ["S101"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["support_desk", "teamcore"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "RUF012"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = "src"
+packages = ["support_desk", "teamcore"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--import-mode=importlib"
+filterwarnings = ["error"]
+
+[tool.coverage.report]
+exclude_also = ['if __name__ == "__main__":', "if TYPE_CHECKING:", "raise NotImplementedError"]

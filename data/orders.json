@@ -1,0 +1,5 @@
+[
+  {"id": "A1001", "customer_email": "maya@example.com", "status": "shipped", "items": ["Linen shirt (M)"], "total": 58.0, "carrier": "UPS", "tracking_number": "1Z999AA10123456784", "estimated_delivery": "2026-12-23"},
+  {"id": "A1002", "customer_email": "maya@example.com", "status": "processing", "items": ["Wool socks x3"], "total": 24.0, "estimated_delivery": "2026-12-28"},
+  {"id": "B2001", "customer_email": "omar@example.com", "status": "delivered", "items": ["Rain jacket (L)"], "total": 129.0, "carrier": "USPS", "tracking_number": "9400100000000000000000", "estimated_delivery": "2026-12-15"}
+]
