@@ -20,15 +20,17 @@ from teamcore import (
     AgentOutputError,
     Budget,
     BudgetExceeded,
+    IntegrationError,
     LLMError,
     RunContext,
     Tracer,
     as_prompt,
+    metrics_,
 )
 
 from .actions import ActionRefused, OrderSystem, run_action
 from .escalations import EscalationQueue
-from .knowledge import Hit, KnowledgeBase
+from .knowledge import Hit, Retriever
 from .models import (
     ActionPlan,
     ActionReply,
@@ -110,7 +112,6 @@ _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 @dataclass
 class DeskConfig:
-    min_retrieval_score: float = 1.0
     passages_per_answer: int = 4
     max_model_calls: int = 8
     max_reply_chars: int = 2000
@@ -130,7 +131,7 @@ class SupportDesk:
     def __init__(
         self,
         llm: LLM,
-        knowledge: KnowledgeBase,
+        knowledge: Retriever,
         orders: OrderSystem,
         escalations: EscalationQueue,
         *,
@@ -162,6 +163,9 @@ class SupportDesk:
 
             resolution = await self._route(ctx, ticket, triage, text)
             span.set(route=resolution.route, escalated=resolution.escalation_id is not None)
+            metrics_.event(
+                "ticket_resolved", route=resolution.route.value, topic=resolution.topic.value
+            )
             return resolution
 
     async def _route(
@@ -192,9 +196,9 @@ class SupportDesk:
     ) -> Resolution:
         with self.tracer.span("retrieve") as span:
             query = f"{ticket.subject} {ticket.body}"
-            hits = self.knowledge.search(query, self.config.passages_per_answer)
+            hits = await self.knowledge.search(query, self.config.passages_per_answer)
             span.set(hits=[[h.passage.id, h.score] for h in hits])
-        if not hits or hits[0].score < self.config.min_retrieval_score:
+        if not hits:
             raise _Escalate("no help-center page matches the question")
         answer = await KNOWLEDGE.run(ctx, f"{text}\n\n{_passages(hits)}")
         retrieved = {h.passage.id for h in hits}
@@ -212,9 +216,13 @@ class SupportDesk:
             raise _Escalate("action agent chose a different order than the customer named")
         try:
             with self.tracer.span("tool", tool=plan.tool, order_id=plan.order_id):
-                facts = run_action(self.orders, plan.tool, plan.order_id, ticket.customer_email)
+                facts = await run_action(
+                    self.orders, plan.tool, plan.order_id, ticket.customer_email
+                )
         except ActionRefused as exc:
             raise _Escalate(str(exc)) from exc
+        except IntegrationError as exc:
+            raise _Escalate(f"order system unavailable: {exc}") from exc
         reply = await ACTION_REPLY.run(ctx, as_prompt(ticket=ticket.body, order_facts=facts))
         return self._reply(ticket, triage, Route.ACTION, reply.reply, [], ctx)
 

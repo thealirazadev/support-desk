@@ -1,24 +1,58 @@
-# The support desk API. Copy .env.example to .env and set LLM_* and SUPPORT_API_TOKEN first.
+# Copy .env.example to .env and set LLM_*, SUPPORT_API_TOKEN and POSTGRES_PASSWORD first.
+#   docker compose up --build                               # API + Postgres (pgvector)
+#   docker compose --profile observability up --build       # plus collector and Prometheus
 services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: support
+      POSTGRES_USER: support
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U support -d support"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   support-desk:
     build: .
-    command: ["serve", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["serve", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
     env_file: .env
     environment:
-      SUPPORT_DB: /app/var/support.db
-      TRACE_FILE: /app/var/traces.jsonl
+      DATABASE_URL: postgresql://support:${POSTGRES_PASSWORD}@postgres:5432/support
+      TRACE_FILE: ""
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8000:8000"  # loopback only; put a reverse proxy with TLS in front
-    volumes:
-      - support-data:/app/var
     read_only: true
     tmpfs:
       - /tmp
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz')"]
       interval: 30s
       timeout: 5s
       retries: 3
 
+  otel-collector:
+    profiles: [observability]
+    image: otel/opentelemetry-collector-contrib:0.116.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./deploy/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v3.1.0
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+
 volumes:
-  support-data:
+  postgres-data:

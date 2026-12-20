@@ -1,0 +1,50 @@
+groups:
+  - name: model-calls
+    rules:
+      - alert: ModelErrorRateHigh
+        expr: |
+          sum(rate(llm_calls{outcome="error"}[5m]))
+            / clamp_min(sum(rate(llm_calls[5m])), 1e-9) > 0.10
+        for: 10m
+        labels: {severity: page}
+        annotations:
+          summary: "More than 10% of model calls are failing"
+          description: "Check the provider's status and the LLM_* settings; work is being escalated or skipped meanwhile."
+      - alert: ModelInvalidOutputHigh
+        expr: |
+          sum(rate(llm_calls{outcome="invalid"}[15m]))
+            / clamp_min(sum(rate(llm_calls[15m])), 1e-9) > 0.20
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Over 20% of replies fail schema validation"
+          description: "A model or prompt change is producing malformed output."
+      - alert: ModelLatencyHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(llm_duration_bucket[10m]))) > 30
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "p95 model latency above 30s"
+      - alert: TokenSpendSpike
+        expr: sum(rate(llm_tokens[1h])) > 3 * sum(rate(llm_tokens[1h] offset 1d))
+        for: 30m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Token use is 3x yesterday's"
+  - name: support-desk
+    rules:
+      - alert: EscalationRateHigh
+        expr: |
+          sum(rate(events{event="ticket_resolved",route="escalate"}[30m]))
+            / clamp_min(sum(rate(events{event="ticket_resolved"}[30m])), 1e-9) > 0.6
+        for: 30m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Most tickets are going to people"
+          description: "Retrieval, the order system or the model may be failing; check the escalation reasons."
+      - alert: ClientsRateLimited
+        expr: sum(rate(events{event="rate_limited"}[5m])) > 1
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Clients are hitting the rate limit"

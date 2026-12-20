@@ -24,3 +24,10 @@ def queue(tmp_path: Path) -> Iterator[EscalationQueue]:
     q = EscalationQueue(tmp_path / "q.db")
     yield q
     q.close()
+
+
+@pytest.fixture
+def queue_sqlite() -> Iterator[EscalationQueue]:
+    q = EscalationQueue()
+    yield q
+    q.close()

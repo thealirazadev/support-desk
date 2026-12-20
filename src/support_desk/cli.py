@@ -1,4 +1,4 @@
-"""``support-desk ask|serve|queue|eval``."""
+"""``support-desk ask|serve|queue|index|eval``."""
 
 from __future__ import annotations
 
@@ -9,10 +9,12 @@ import os
 import sys
 import uuid
 
-from teamcore import LLMSettings
+from teamcore import LLMSettings, configure, make_engine, secret
 
+from .knowledge import load_passages
 from .models import Ticket
-from .settings import Settings, build_desk
+from .settings import Settings, build_desk, build_embedder
+from .vectors import VectorStore
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -25,8 +27,10 @@ def main(argv: list[str] | None = None) -> int:
     serve = sub.add_parser("serve", help="run the HTTP API")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--workers", type=int, default=1)
     serve.add_argument("--insecure-no-auth", action="store_true", help="local testing only")
     sub.add_parser("queue", help="print open escalations")
+    sub.add_parser("index", help="embed the help center into pgvector (hybrid retrieval)")
     ev = sub.add_parser("eval", help="run the eval set")
     ev.add_argument("--live", action="store_true", help="use the configured model, not mocks")
     args = parser.parse_args(argv)
@@ -43,28 +47,38 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if failures else 0
 
     settings = Settings.from_env()
+    configure("support-desk")
+    if args.command == "index":
+        store = VectorStore(
+            make_engine(settings.database_url), build_embedder(settings, LLMSettings.from_env())
+        )
+        print(json.dumps(asyncio.run(store.sync(load_passages(settings.kb_dir)))))
+        return 0
+    if args.command == "serve":
+        import uvicorn
+
+        if not secret("SUPPORT_API_TOKEN") and not args.insecure_no_auth:
+            parser.error("set SUPPORT_API_TOKEN, or pass --insecure-no-auth for local testing")
+        if args.insecure_no_auth:
+            os.environ["SUPPORT_INSECURE_NO_AUTH"] = "1"
+        uvicorn.run(
+            "support_desk.api:app_from_env",
+            factory=True,
+            host=args.host,
+            port=args.port,
+            workers=args.workers,
+            proxy_headers=True,
+        )
+        return 0
     desk = build_desk(settings)
     if args.command == "ask":
+        ticket_id = uuid.uuid4().hex[:12]
         ticket = Ticket(
-            id=uuid.uuid4().hex[:12],
-            customer_email=args.email,
-            subject=args.subject,
-            body=args.body,
+            id=ticket_id, customer_email=args.email, subject=args.subject, body=args.body
         )
         print(asyncio.run(desk.handle(ticket)).model_dump_json(indent=2))
-        return 0
-    if args.command == "queue":
+    else:
         print(json.dumps(desk.escalations.open(), indent=2))
-        return 0
-
-    import uvicorn
-
-    from .api import create_app
-
-    token = os.environ.get("SUPPORT_API_TOKEN")
-    if not token and not args.insecure_no_auth:
-        parser.error("set SUPPORT_API_TOKEN, or pass --insecure-no-auth for local testing")
-    uvicorn.run(create_app(desk, token), host=args.host, port=args.port)
     return 0
 
 

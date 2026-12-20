@@ -1,8 +1,9 @@
 """The help-center index: markdown pages split by heading, searched with BM25.
 
-BM25 is enough for a help center of a few hundred pages, needs no embedding service, and gives a
-score we can threshold: when nothing scores well, the ticket goes to a person instead of the model
-being asked to answer from nothing.
+``KnowledgeBase`` (BM25 in memory) needs no embedding service and suits a few hundred pages.
+``HybridKnowledgeBase`` (see ``vectors.py``) adds pgvector similarity on top and fuses the two
+rankings. Either way, ``search`` returns only passages that clear a relevance bar: when nothing
+does, the ticket goes to a person instead of the model being asked to answer from nothing.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 _WORD = re.compile(r"[a-z0-9]+")
 _STOP = frozenset(
@@ -67,6 +69,15 @@ class Passage:
     source: str
 
 
+def load_passages(path: str | Path) -> list[Passage]:
+    passages: list[Passage] = []
+    for file in sorted(Path(path).glob("*.md")):
+        passages += split_markdown(file.name, file.read_text(encoding="utf-8"))
+    if not passages:
+        raise ValueError(f"no help-center pages found in {path}")
+    return passages
+
+
 @dataclass(frozen=True)
 class Hit:
     passage: Passage
@@ -95,9 +106,21 @@ def split_markdown(source: str, text: str) -> list[Passage]:
     return passages
 
 
+class Retriever(Protocol):
+    async def search(self, query: str, k: int = 4) -> list[Hit]: ...
+
+
 class KnowledgeBase:
-    def __init__(self, passages: list[Passage], *, k1: float = 1.5, b: float = 0.75) -> None:
+    def __init__(
+        self,
+        passages: list[Passage],
+        *,
+        k1: float = 1.5,
+        b: float = 0.75,
+        min_score: float = 1.0,
+    ) -> None:
         self.passages = passages
+        self.min_score = min_score
         self.k1, self.b = k1, b
         self._docs = [Counter(tokens(f"{p.title} {p.title} {p.text}")) for p in passages]
         self._lengths = [sum(d.values()) for d in self._docs]
@@ -110,18 +133,17 @@ class KnowledgeBase:
         self._by_id = {p.id: p for p in passages}
 
     @classmethod
-    def from_dir(cls, path: str | Path) -> KnowledgeBase:
-        passages: list[Passage] = []
-        for file in sorted(Path(path).glob("*.md")):
-            passages += split_markdown(file.name, file.read_text(encoding="utf-8"))
-        if not passages:
-            raise ValueError(f"no help-center pages found in {path}")
-        return cls(passages)
+    def from_dir(cls, path: str | Path, min_score: float = 1.0) -> KnowledgeBase:
+        return cls(load_passages(path), min_score=min_score)
 
     def get(self, passage_id: str) -> Passage | None:
         return self._by_id.get(passage_id)
 
-    def search(self, query: str, k: int = 4) -> list[Hit]:
+    async def search(self, query: str, k: int = 4) -> list[Hit]:
+        return [h for h in self.rank(query, k) if h.score >= self.min_score]
+
+    def rank(self, query: str, k: int = 4) -> list[Hit]:
+        """BM25 ranking with no relevance bar."""
         terms = set(tokens(query))
         scored = []
         for passage, doc, length in zip(self.passages, self._docs, self._lengths, strict=True):

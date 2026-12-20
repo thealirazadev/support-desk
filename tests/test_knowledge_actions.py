@@ -19,11 +19,12 @@ def test_tokens_drop_stopwords() -> None:
     assert tokens("How do I reset MY password?") == ["reset", "password"]
 
 
-def test_search_ranks_relevant_section_first(kb: KnowledgeBase) -> None:
-    hits = kb.search("how long does international shipping to the UK take")
+async def test_search_ranks_relevant_section_first(kb: KnowledgeBase) -> None:
+    hits = await kb.search("how long does international shipping to the UK take")
     assert hits[0].passage.id == "shipping#2"
-    assert kb.search("password reset link")[0].passage.id == "account#1"
-    assert kb.search("zebra quantum") == []
+    assert (await kb.search("password reset link"))[0].passage.id == "account#1"
+    assert await kb.search("zebra quantum") == []
+    assert kb.rank("return policy", 2)
     assert kb.get("returns#1") is not None and kb.get("nope") is None
 
 
@@ -32,16 +33,15 @@ def test_empty_dir_rejected(tmp_path: Path) -> None:
         KnowledgeBase.from_dir(tmp_path)
 
 
-def test_actions_check_ownership(orders: JSONOrderSystem) -> None:
-    facts = run_action(orders, "get_tracking", " a1001 ", "Maya@Example.com")
+async def test_actions_check_ownership(orders: JSONOrderSystem) -> None:
+    facts = await run_action(orders, "get_tracking", " a1001 ", "Maya@Example.com")
     assert facts["tracking_number"] == "1Z999AA10123456784"
-    assert (
-        run_action(orders, "get_order_status", "A1002", "maya@example.com")["status"]
-        == "processing"
-    )
+    assert (await run_action(orders, "get_order_status", "A1002", "maya@example.com"))[
+        "status"
+    ] == "processing"
     with pytest.raises(ActionRefused, match="not found"):
-        run_action(orders, "get_order_status", "B2001", "maya@example.com")
+        await run_action(orders, "get_order_status", "B2001", "maya@example.com")
     with pytest.raises(ActionRefused, match="not found"):
-        run_action(orders, "get_order_status", "Z9", "maya@example.com")
+        await run_action(orders, "get_order_status", "Z9", "maya@example.com")
     with pytest.raises(ActionRefused, match="not allowed"):
-        run_action(orders, "issue_refund", "A1001", "maya@example.com")
+        await run_action(orders, "issue_refund", "A1001", "maya@example.com")

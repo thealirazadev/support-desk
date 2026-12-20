@@ -53,3 +53,28 @@ behind the same `search()` call.
 
 The escalation queue suits one host. For several workers, swap it for Postgres; the interface is
 two methods.
+
+## Postgres for anything shared
+
+SQLite is the default so the repo runs with nothing installed, but every store is written with
+SQLAlchemy Core and tested on Postgres too. Escalations, rate-limit windows and vectors live in
+one Postgres, so several API replicas share one queue and one limit.
+
+## Hybrid retrieval, still thresholded
+
+Keywords miss paraphrases; vectors miss exact terms like order or product codes. Both rankings
+are fused with reciprocal rank fusion, which needs no score calibration between them. A passage
+is only returned if it clears the BM25 bar or the similarity bar, so "nothing relevant" still
+reaches a person instead of the model.
+
+## Shopify with a read-only token
+
+The integration needs only `read_orders`. Even if every other check failed, the token cannot
+refund, cancel or edit anything. Order ids are reduced to alphanumerics before they reach
+Shopify's search syntax, so a ticket cannot widen the query.
+
+## OpenTelemetry, not a metrics library
+
+Spans and metrics go out over OTLP, so the same build reports to Prometheus, Grafana, Datadog or
+Honeycomb through a collector. Without an endpoint the API is a no-op, so tests and laptops pay
+nothing for it.
