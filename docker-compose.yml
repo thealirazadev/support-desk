@@ -1,0 +1,24 @@
+# The support desk API. Copy .env.example to .env and set LLM_* and SUPPORT_API_TOKEN first.
+services:
+  support-desk:
+    build: .
+    command: ["serve", "--host", "0.0.0.0", "--port", "8000"]
+    env_file: .env
+    environment:
+      SUPPORT_DB: /app/var/support.db
+      TRACE_FILE: /app/var/traces.jsonl
+    ports:
+      - "127.0.0.1:8000:8000"  # loopback only; put a reverse proxy with TLS in front
+    volumes:
+      - support-data:/app/var
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  support-data:
