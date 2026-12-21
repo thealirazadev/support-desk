@@ -145,3 +145,26 @@ def test_app_from_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     client = TestClient(app_from_env())
     assert client.get("/readyz").json()["ready"] is True
     assert client.get("/escalations").status_code == 401
+
+
+def test_queue_pages_and_auth_throttle(
+    kb: KnowledgeBase, orders: JSONOrderSystem, queue: EscalationQueue
+) -> None:
+    from support_desk.models import Escalation, Ticket, Triage
+
+    for i in range(3):
+        queue.add(
+            Ticket(id=f"p{i}", customer_email="a@example.com", subject="s", body="b"),
+            Triage.model_validate(TRIAGE),
+            "r",
+            Escalation.model_validate(SUMMARY),
+        )
+    app = create_app(desk(kb, orders, queue), "secret", MemoryRateLimiter(rate=100))
+    with TestClient(app) as client:
+        auth = {"Authorization": "Bearer secret"}
+        page = client.get("/escalations?limit=2&offset=1", headers=auth).json()
+        assert [e["ticket_id"] for e in page] == ["p1", "p2"]
+        assert client.get("/escalations?limit=501", headers=auth).status_code == 422
+        for _ in range(10):
+            client.get("/escalations", headers={"Authorization": "Bearer guess"})
+        assert client.get("/escalations", headers=auth).status_code == 429

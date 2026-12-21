@@ -6,11 +6,16 @@ Model decisions are proposals. Code enforces the policy on every path:
 * an answer must cite passages that retrieval actually returned, or it is not sent;
 * the action agent can only call allowlisted read-only tools on the customer's own orders;
 * a reply that promises money back is replaced by an escalation;
-* any agent failure (bad output, budget, model down) escalates rather than erroring out.
+* any agent or integration failure (bad output, budget, model or search down) escalates rather
+  than erroring out;
+* a ticket id that was already resolved gets the stored resolution back, without model calls.
+
+Database work runs in a worker thread so one slow query never stalls the other tickets.
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass
 
@@ -25,6 +30,7 @@ from teamcore import (
     RunContext,
     Tracer,
     as_prompt,
+    close,
     metrics_,
 )
 
@@ -145,7 +151,18 @@ class SupportDesk:
         self.tracer = tracer or Tracer()
         self.config = config or DeskConfig()
 
+    async def aclose(self) -> None:
+        """Close the model, retrieval and order-system clients."""
+        await close(self.llm, self.knowledge, self.orders)
+
     async def handle(self, ticket: Ticket) -> Resolution:
+        if (done := await asyncio.to_thread(self.escalations.resolution, ticket.id)) is not None:
+            metrics_.event("ticket_replayed")
+            return done
+        resolution = await self._handle(ticket)
+        return await asyncio.to_thread(self.escalations.record, resolution)
+
+    async def _handle(self, ticket: Ticket) -> Resolution:
         ctx = RunContext(self.llm, self.tracer, Budget(max_calls=self.config.max_model_calls))
         with self.tracer.span("ticket", ticket_id=ticket.id) as span:
             ctx.run_id = span.trace_id
@@ -180,6 +197,8 @@ class SupportDesk:
                 return await self._act(ctx, ticket, triage, text)
         except (AgentOutputError, BudgetExceeded, LLMError) as exc:
             return await self._escalate(ctx, ticket, triage, text, f"agent failed: {exc}")
+        except IntegrationError as exc:
+            return await self._escalate(ctx, ticket, triage, text, f"service unavailable: {exc}")
         except _Escalate as exc:
             return await self._escalate(ctx, ticket, triage, text, str(exc))
         return await self._escalate(ctx, ticket, triage, text, triage.reason)
@@ -221,8 +240,6 @@ class SupportDesk:
                 )
         except ActionRefused as exc:
             raise _Escalate(str(exc)) from exc
-        except IntegrationError as exc:
-            raise _Escalate(f"order system unavailable: {exc}") from exc
         reply = await ACTION_REPLY.run(ctx, as_prompt(ticket=ticket.body, order_facts=facts))
         return self._reply(ticket, triage, Route.ACTION, reply.reply, [], ctx)
 
@@ -263,7 +280,9 @@ class SupportDesk:
                 suggested_next_step="Read the ticket and reply.",
             )
         with self.tracer.span("escalate", reason=reason):
-            escalation_id = self.escalations.add(ticket, triage, reason, summary)
+            escalation_id = await asyncio.to_thread(
+                self.escalations.add, ticket, triage, reason, summary
+            )
         return Resolution(
             ticket_id=ticket.id,
             route=Route.ESCALATE,

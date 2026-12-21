@@ -179,11 +179,12 @@ def test_vector_store_needs_postgres() -> None:
         VectorStore(make_engine("sqlite://"), HashingEmbedder(8))
 
 
-def test_build_retriever_hybrid(pg: Engine) -> None:
+async def test_build_retriever_hybrid(pg: Engine) -> None:
     retriever = build_retriever(
         Settings(retrieval="hybrid", embeddings_dimensions=8), pg, LLMSettings(api_key="k")
     )  # type: ignore[arg-type]
     assert isinstance(retriever, HybridKnowledgeBase)
+    await retriever.aclose()  # closes the embeddings client it owns
 
 
 @pytest.fixture(params=["sqlite", "postgres"])
@@ -276,4 +277,4 @@ async def test_order_system_outage_escalates(
         )
     finally:
         actions.team_http.request = original  # type: ignore[assignment]
-    assert result.route is Route.ESCALATE and "order system unavailable" in result.escalation_reason
+    assert result.route is Route.ESCALATE and "service unavailable" in result.escalation_reason
