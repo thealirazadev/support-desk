@@ -12,6 +12,7 @@ reciprocal rank fusion, and keeps passages that clear either relevance bar.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import itertools
 import math
@@ -24,7 +25,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import Column, Engine, Index, MetaData, String, Table, Text, delete, select, text
 from sqlalchemy.dialects.postgresql import insert
 
-from teamcore import IntegrationError, is_postgres
+from teamcore import IntegrationError, close, create_tables, is_postgres
 from teamcore import http as team_http
 
 from .knowledge import Hit, KnowledgeBase, Passage
@@ -72,6 +73,11 @@ class OpenAIEmbeddings:
         self.url = f"{base_url.rstrip('/')}/embeddings"
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._client = client or httpx.AsyncClient(timeout=60, headers=headers)
+        self._owns_client = client is None
+
+    async def aclose(self) -> None:
+        if self._owns_client:
+            await self._client.aclose()
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         vectors: list[list[float]] = []
@@ -82,6 +88,7 @@ class OpenAIEmbeddings:
                 "POST",
                 self.url,
                 service="embeddings",
+                idempotent=True,  # embedding the same text twice changes nothing
                 json={"model": self.model, "input": batch, "dimensions": self.dimensions},
             )
             data = sorted(response.json().get("data", []), key=lambda d: d.get("index", 0))
@@ -129,17 +136,27 @@ class VectorStore:
         self.metadata, self.table = _table(embedder.dimensions)
         with engine.begin() as conn:
             conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        self.metadata.create_all(engine)
+        create_tables(self.metadata, engine)
+
+    async def aclose(self) -> None:
+        await close(self.embedder)
 
     async def sync(self, passages: Sequence[Passage]) -> dict[str, int]:
-        with self.engine.connect() as conn:
-            rows = conn.execute(select(self.table.c.id, self.table.c.content_hash)).all()
-        stored: dict[str, str] = {row.id: row.content_hash for row in rows}
+        stored = await asyncio.to_thread(self._hashes)
         changed = [p for p in passages if stored.get(p.id) != _hash(p)]
         removed = set(stored) - {p.id for p in passages}
         vectors = (
             await self.embedder.embed([f"{p.title}\n{p.text}" for p in changed]) if changed else []
         )
+        await asyncio.to_thread(self._write, changed, vectors, removed)
+        return {"embedded": len(changed), "removed": len(removed), "total": len(passages)}
+
+    def _hashes(self) -> dict[str, str]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(select(self.table.c.id, self.table.c.content_hash)).all()
+        return {row.id: row.content_hash for row in rows}
+
+    def _write(self, changed: list[Passage], vectors: list[list[float]], removed: set[str]) -> None:
         with self.engine.begin() as conn:
             for passage, vector in zip(changed, vectors, strict=True):
                 row: dict[str, Any] = {
@@ -159,10 +176,12 @@ class VectorStore:
                 )
             if removed:
                 conn.execute(delete(self.table).where(self.table.c.id.in_(removed)))
-        return {"embedded": len(changed), "removed": len(removed), "total": len(passages)}
 
     async def nearest(self, query: str, k: int) -> list[tuple[str, float]]:
         (vector,) = await self.embedder.embed([query])
+        return await asyncio.to_thread(self._nearest, vector, k)
+
+    def _nearest(self, vector: list[float], k: int) -> list[tuple[str, float]]:
         distance = self.table.c.embedding.cosine_distance(vector)
         with self.engine.connect() as conn:
             rows = conn.execute(
@@ -189,6 +208,9 @@ class HybridKnowledgeBase:
         self.min_similarity = min_similarity
         self.rrf_k = rrf_k
         self._passages = {p.id: p for p in keywords.passages}
+
+    async def aclose(self) -> None:
+        await self.vectors.aclose()
 
     async def search(self, query: str, k: int = 4) -> list[Hit]:
         depth = max(k * 3, 10)

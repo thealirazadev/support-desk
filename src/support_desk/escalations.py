@@ -1,7 +1,12 @@
-"""The queue a support person works from. Every escalation lands here with its summary.
+"""The queue a support person works from, and the log of every ticket's resolution.
+
+Every escalation lands here with its summary. Every resolution (answer, action or escalation) is
+recorded by ticket id, so a ticket sent twice (a client retry, a duplicate webhook) gets the
+same answer back without running the agents again. Adding the same ticket twice returns the
+existing escalation.
 
 Stored with SQLAlchemy, so the same code runs on SQLite (one host) and Postgres (shared by every
-API replica). Adding the same ticket twice returns the existing escalation.
+API replica).
 """
 
 from __future__ import annotations
@@ -25,9 +30,9 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError
 
-from teamcore import coerce_engine
+from teamcore import coerce_engine, create_tables
 
-from .models import Escalation, Ticket, Triage
+from .models import Escalation, Resolution, Ticket, Triage
 
 metadata = MetaData()
 escalations = Table(
@@ -41,9 +46,17 @@ escalations = Table(
     Column("reason", Text, nullable=False),
     Column("summary", Text, nullable=False),
     Column("created_at", String(40), nullable=False),
-    Column("status", String(16), nullable=False, default="open"),
+    Column("status", String(16), nullable=False, default="open", index=True),
     Column("resolved_by", String(200)),
     Column("resolved_at", String(40)),
+)
+
+resolutions = Table(
+    "resolutions",
+    metadata,
+    Column("ticket_id", String(64), primary_key=True),
+    Column("resolution", Text, nullable=False),
+    Column("created_at", String(40), nullable=False),
 )
 
 _URGENCY = case(
@@ -60,7 +73,7 @@ def _now() -> str:
 class EscalationQueue:
     def __init__(self, database: Engine | str | Path | None = None) -> None:
         self.engine, self._owned = coerce_engine(database)
-        metadata.create_all(self.engine)
+        create_tables(metadata, self.engine)
 
     def close(self) -> None:
         if self._owned:
@@ -99,11 +112,14 @@ class EscalationQueue:
             assert found is not None
             return found
 
-    def open(self) -> list[dict[str, Any]]:
+    def open(self, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
+        """Open escalations, most urgent first, a page at a time."""
         query = (
             select(escalations)
             .where(escalations.c.status == "open")
             .order_by(_URGENCY, escalations.c.id)
+            .limit(limit)
+            .offset(offset)
         )
         with self.engine.connect() as conn:
             rows = conn.execute(query).mappings().all()
@@ -118,3 +134,28 @@ class EscalationQueue:
                 .values(status="resolved", resolved_by=by, resolved_at=_now())
             ).rowcount
         return updated == 1
+
+    def resolution(self, ticket_id: str) -> Resolution | None:
+        """The resolution already given to this ticket, if any."""
+        with self.engine.connect() as conn:
+            raw = conn.execute(
+                select(resolutions.c.resolution).where(resolutions.c.ticket_id == ticket_id)
+            ).scalar_one_or_none()
+        return None if raw is None else Resolution.model_validate_json(raw)
+
+    def record(self, resolution: Resolution) -> Resolution:
+        """Store a ticket's resolution; if another worker stored one first, return that one."""
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(
+                    resolutions.insert().values(
+                        ticket_id=resolution.ticket_id,
+                        resolution=resolution.model_dump_json(),
+                        created_at=_now(),
+                    )
+                )
+        except IntegrityError:
+            stored = self.resolution(resolution.ticket_id)
+            assert stored is not None
+            return stored
+        return resolution

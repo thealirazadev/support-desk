@@ -100,11 +100,13 @@ class ShopifyOrderSystem:
             shop = f"{shop}.myshopify.com"
         self.url = f"https://{shop}/admin/api/{api_version}/graphql.json"
         self._client = client or httpx.AsyncClient(timeout=20)
+        self._owns_client = client is None
         self._headers = {"X-Shopify-Access-Token": token, "Content-Type": "application/json"}
         self.max_throttle_retries = max_throttle_retries
 
     async def aclose(self) -> None:
-        await self._client.aclose()
+        if self._owns_client:
+            await self._client.aclose()
 
     async def _query(self, variables: dict[str, Any]) -> dict[str, Any]:
         for attempt in range(self.max_throttle_retries + 1):
@@ -113,6 +115,7 @@ class ShopifyOrderSystem:
                 "POST",
                 self.url,
                 service="shopify",
+                idempotent=True,  # a read-only query
                 json={"query": ORDER_QUERY, "variables": variables},
                 headers=self._headers,
             )

@@ -166,3 +166,54 @@ def test_unsafe_reply_rules() -> None:
     assert unsafe_reply("I can give you a partial credit", "a@b.co")
     assert unsafe_reply("Our returns page explains refunds.", "a@b.co") is None
     assert unsafe_reply("We emailed a@b.co", "A@B.co") is None
+
+
+async def test_resubmitted_ticket_is_replayed_without_model_calls(make) -> None:
+    desk, llm, _ = make(
+        {
+            "triage": [triage("knowledge")],
+            "knowledge": [
+                {"answer": "3 to 5 days.", "citations": ["shipping#1"], "answerable": True}
+            ],
+        }
+    )
+    first = await desk.handle(ticket("How long is standard shipping?"))
+    again = await desk.handle(ticket("How long is standard shipping?"))
+    assert again == first and len(llm.calls) == 2
+
+
+async def test_search_outage_escalates(make, queue: EscalationQueue) -> None:
+    from teamcore import IntegrationError
+
+    class Down:
+        async def search(self, query: str, k: int = 4) -> list[object]:
+            raise IntegrationError("embeddings", "gave up after 4 attempts")
+
+    desk, _, _ = make({"triage": [triage("knowledge")], "escalation": [SUMMARY]})
+    desk.knowledge = Down()
+    result = await desk.handle(ticket("How long is standard shipping?"))
+    assert result.route is Route.ESCALATE
+    assert result.escalation_reason.startswith("service unavailable: embeddings")
+
+
+def test_resolution_record_keeps_the_first(queue: EscalationQueue) -> None:
+    from support_desk.models import Resolution, Topic, Urgency
+
+    def made(reply: str) -> Resolution:
+        return Resolution(
+            ticket_id="r1",
+            route=Route.KNOWLEDGE,
+            topic=Topic.SHIPPING,
+            urgency=Urgency.NORMAL,
+            reply=reply,
+            trace_id="t",
+        )
+
+    assert queue.record(made("first")).reply == "first"
+    assert queue.record(made("second")).reply == "first"
+    assert queue.resolution("r1") == made("first") and queue.resolution("none") is None
+
+
+async def test_aclose_closes_clients(make) -> None:
+    desk, _, _ = make({})
+    await desk.aclose()
