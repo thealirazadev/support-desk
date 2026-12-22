@@ -104,9 +104,13 @@ ASK_FOR_ORDER = (
     "confirmation email, and I'll check on it straight away."
 )
 
+# Whole words, with their plural and past forms: "refunds", "refunded", "disputed" and
+# "cancelled my order" must trip the policy as surely as "refund" does.
 _FORCE_ESCALATE = re.compile(
-    r"\b(refund|money back|charge ?back|dispute|lawyer|legal action|sue|fraud|unauthori[sz]ed"
-    r" charge|cancel (my|the|this) order)\b",
+    r"\b(refund(?:s|ed|ing)?|money back|charge ?backs?|disput(?:e|es|ed|ing)|lawyers?"
+    r"|attorneys?|lawsuits?|legal action|su(?:e|es|ed|ing)|fraud(?:ulent)?"
+    r"|unauthori[sz]ed (?:charges?|payments?|transactions?)"
+    r"|cancel(?:l?ed|l?ing)? (?:my |the |this |our )?order)\b",
     re.IGNORECASE,
 )
 _PROMISE = re.compile(

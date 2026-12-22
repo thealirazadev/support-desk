@@ -77,7 +77,22 @@ async def test_no_retrieval_match_skips_model(make) -> None:
 
 
 @pytest.mark.parametrize(
-    "body", ["I want a refund for A1001", "I'll contact my lawyer", "cancel my order now"]
+    "body",
+    [
+        "I want a refund for A1001",
+        "I'll contact my lawyer",
+        "cancel my order now",
+        "Were my two orders refunded yet?",
+        "I want refunds for both",
+        "I disputed the charge with my bank",
+        "I've filed two chargebacks",
+        "My lawyers will hear about this",
+        "I'm suing you",
+        "There are unauthorized charges on my card",
+        "This is a fraudulent charge",
+        "Please cancel order A1001",
+        "I cancelled my order yesterday, where is my money?",
+    ],
 )
 async def test_policy_forces_escalation(make, body: str) -> None:
     desk, llm, _ = make({"triage": [triage("knowledge")], "escalation": [SUMMARY]})
