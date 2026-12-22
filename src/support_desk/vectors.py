@@ -17,6 +17,7 @@ import hashlib
 import itertools
 import math
 import re
+import zlib
 from collections.abc import Sequence
 from typing import Any, Protocol
 
@@ -123,6 +124,9 @@ def _table(dimensions: int) -> tuple[MetaData, Table]:
     return metadata, table
 
 
+_EXTENSION_LOCK = zlib.crc32(b"pgvector extension")
+
+
 def _hash(passage: Passage) -> str:
     return hashlib.sha256(f"{passage.title}\n{passage.text}".encode()).hexdigest()
 
@@ -135,6 +139,9 @@ class VectorStore:
         self.embedder = embedder
         self.metadata, self.table = _table(embedder.dimensions)
         with engine.begin() as conn:
+            # Concurrent CREATE EXTENSION IF NOT EXISTS can still collide, so workers starting
+            # together take turns.
+            conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _EXTENSION_LOCK})
             conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         create_tables(self.metadata, engine)
 

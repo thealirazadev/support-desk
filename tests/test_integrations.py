@@ -174,6 +174,31 @@ async def test_vector_store_sync_and_hybrid_search(pg: Engine) -> None:
     assert await hybrid.search("zebra quantum") == []
 
 
+def test_vector_stores_starting_together_do_not_collide(pg: Engine) -> None:
+    import threading
+
+    pg.dispose()
+    engine = make_engine(POSTGRES, pool_size=8)
+    start, errors = threading.Barrier(8), []
+
+    def open_store() -> None:
+        start.wait()
+        try:
+            VectorStore(engine, HashingEmbedder(8))
+        except Exception as exc:
+            errors.append(exc)
+
+    with engine.begin() as conn:
+        conn.execute(text("DROP EXTENSION IF EXISTS vector CASCADE"))
+    threads = [threading.Thread(target=open_store) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    engine.dispose()
+    assert errors == []
+
+
 def test_vector_store_needs_postgres() -> None:
     with pytest.raises(ValueError, match="Postgres"):
         VectorStore(make_engine("sqlite://"), HashingEmbedder(8))
