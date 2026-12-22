@@ -149,4 +149,6 @@ change without its migration can't merge.
 
 The help-center vector table (`kb_passages`) is not migrated: it is a rebuildable index whose
 vector size is a setting (`EMBEDDINGS_DIMENSIONS`), so the vector store creates it and
-`support-desk index` refills it.
+`support-desk index` refills it. When the setting changes, the store finds the old size on start,
+drops the table and creates it again at the new size; until the next `index`, answers come from
+keyword search alone.

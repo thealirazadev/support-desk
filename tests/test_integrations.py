@@ -174,6 +174,16 @@ async def test_vector_store_sync_and_hybrid_search(pg: Engine) -> None:
     assert await hybrid.search("zebra quantum") == []
 
 
+async def test_vector_store_rebuilds_when_the_dimension_changes(pg: Engine) -> None:
+    passages = load_passages(DATA / "help-center")
+    await VectorStore(pg, HashingEmbedder(128)).sync(passages)
+    resized = VectorStore(pg, HashingEmbedder(64))
+    assert await resized.nearest("shipping", 3) == []  # the old vectors are gone, not an error
+    assert (await resized.sync(passages))["embedded"] == len(passages)
+    assert (await resized.nearest("international shipping to the UK", 1))[0][0] == "shipping#2"
+    assert (await VectorStore(pg, HashingEmbedder(64)).sync(passages))["embedded"] == 0
+
+
 def test_vector_stores_starting_together_do_not_collide(pg: Engine) -> None:
     import threading
 

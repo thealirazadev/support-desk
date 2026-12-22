@@ -143,6 +143,18 @@ class VectorStore:
             # together take turns.
             conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _EXTENSION_LOCK})
             conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+            stored = conn.execute(
+                text(
+                    "SELECT format_type(atttypid, atttypmod) FROM pg_attribute"
+                    " WHERE attrelid = to_regclass('kb_passages') AND attname = 'embedding'"
+                    " AND NOT attisdropped"
+                )
+            ).scalar()
+            if stored is not None and stored != f"vector({embedder.dimensions})":
+                # The table is a cache of the help center. Vectors of another size can't be
+                # compared with the new ones (every search would fail), so start it again;
+                # the next sync embeds every page.
+                conn.execute(text("DROP TABLE kb_passages"))
         create_tables(self.metadata, engine)
 
     async def aclose(self) -> None:
