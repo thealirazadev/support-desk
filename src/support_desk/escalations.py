@@ -31,9 +31,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError
 
-from teamcore import coerce_engine, create_tables
+from teamcore import coerce_engine
+from teamcore.schema import ensure
 
 from .models import Escalation, Resolution, Ticket, Triage
+from .schema import DESK
 
 metadata = MetaData()
 escalations = Table(
@@ -78,7 +80,7 @@ def _now() -> str:
 class EscalationQueue:
     def __init__(self, database: Engine | str | Path | None = None) -> None:
         self.engine, self._owned = coerce_engine(database)
-        create_tables(metadata, self.engine)
+        ensure(self.engine, DESK)
 
     def close(self) -> None:
         if self._owned:

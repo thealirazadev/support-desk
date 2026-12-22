@@ -1,4 +1,4 @@
-"""``support-desk ask|serve|queue|index|eval``."""
+"""``support-desk ask|serve|queue|index|eval|db``."""
 
 from __future__ import annotations
 
@@ -9,10 +9,11 @@ import os
 import sys
 import uuid
 
-from teamcore import LLMSettings, configure, make_engine, secret
+from teamcore import LLMSettings, configure, make_engine, schema, secret
 
 from .knowledge import load_passages
 from .models import Ticket
+from .schema import HISTORIES
 from .settings import Settings, build_desk, build_embedder
 from .vectors import VectorStore
 
@@ -33,6 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("index", help="embed the help center into pgvector (hybrid retrieval)")
     ev = sub.add_parser("eval", help="run the eval set")
     ev.add_argument("--live", action="store_true", help="use the configured model, not mocks")
+    schema.add_cli(sub)
     args = parser.parse_args(argv)
 
     if args.command == "eval":
@@ -47,6 +49,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if failures else 0
 
     settings = Settings.from_env()
+    if args.command == "db":
+        engine = make_engine(settings.database_url)
+        try:
+            return schema.run_cli(args, engine, HISTORIES)
+        finally:
+            engine.dispose()
     configure("support-desk")
     if args.command == "index":
         store = VectorStore(
