@@ -110,8 +110,10 @@ _FORCE_ESCALATE = re.compile(
     re.IGNORECASE,
 )
 _PROMISE = re.compile(
-    r"\b(we|i)\s*(will|'ll|have|can)\s+(issue|process|send|give)?\s*(you\s+)?(a\s+)?"
-    r"(full\s+|partial\s+)?(refund|credit|reimburse|compensat)",
+    r"\b(?:(?:we|i)\s*(?:will|['\u2019]ll|have|['\u2019]ve|can|are|['\u2019]re|am|['\u2019]m)\s+(?:be\s+)?"
+    r"(?:(?:issu|process|send|giv|offer)(?:e|es|ed|ing)?|sent|given)?"
+    r"|you\s*(?:will|['\u2019]ll)\s+(?:get|receive))"
+    r"\s*(?:you\s+)?(?:a\s+)?(?:full\s+|partial\s+)?(?:refund|credit|reimburs|compensat)",
     re.IGNORECASE,
 )
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")

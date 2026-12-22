@@ -164,7 +164,18 @@ async def test_escalate_route_and_idempotent_queue(make, queue: EscalationQueue)
 def test_unsafe_reply_rules() -> None:
     assert unsafe_reply("We'll refund you today", "a@b.co")
     assert unsafe_reply("I can give you a partial credit", "a@b.co")
+    for promise in (
+        "We\u2019ll refund you today",
+        "We've issued you a full refund.",
+        "I'm processing a refund now",
+        "We are sending a credit to your account",
+        "You'll receive a full refund within 5 days.",
+        "We have refunded your order.",
+    ):
+        assert unsafe_reply(promise, "a@b.co"), promise
     assert unsafe_reply("Our returns page explains refunds.", "a@b.co") is None
+    assert unsafe_reply("We can't refund orders here; a person will reply.", "a@b.co") is None
+    assert unsafe_reply("Return shipping is free for US orders.", "a@b.co") is None
     assert unsafe_reply("We emailed a@b.co", "A@B.co") is None
 
 
