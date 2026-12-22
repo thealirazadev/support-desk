@@ -186,11 +186,16 @@ def test_unsafe_reply_rules() -> None:
         "We are sending a credit to your account",
         "You'll receive a full refund within 5 days.",
         "We have refunded your order.",
+        "Your refund has been processed.",
+        "A full refund will be issued to your card.",
+        "Your credit is on its way.",
+        "Your refund\u2019s been approved.",
     ):
         assert unsafe_reply(promise, "a@b.co"), promise
     assert unsafe_reply("Our returns page explains refunds.", "a@b.co") is None
     assert unsafe_reply("We can't refund orders here; a person will reply.", "a@b.co") is None
     assert unsafe_reply("Return shipping is free for US orders.", "a@b.co") is None
+    assert unsafe_reply("Refunds are processed within 5 days of the return.", "a@b.co") is None
     assert unsafe_reply("We emailed a@b.co", "A@B.co") is None
 
 

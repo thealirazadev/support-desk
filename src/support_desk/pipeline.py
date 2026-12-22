@@ -120,6 +120,16 @@ _PROMISE = re.compile(
     r"\s*(?:you\s+)?(?:a\s+)?(?:full\s+|partial\s+)?(?:refund|credit|reimburs|compensat)",
     re.IGNORECASE,
 )
+# The same promise in the passive voice: "your refund has been processed", "a full refund will
+# be issued", "your credit is on its way". Generic policy text ("refunds are processed within 5
+# days") is not a promise to this customer and is left alone.
+_PASSIVE_PROMISE = re.compile(
+    r"\b(?:your|a)\s+(?:full\s+|partial\s+)?(?:refund|credit|reimbursement|compensation)"
+    r"(?:\s+(?:will\s+be|has\s+been|have\s+been|is\s+being|was)|['\u2019]s\s+been)\s+"
+    r"(?:issued|processed|sent|applied|given|approved|paid)"
+    r"|\b(?:your|a)\s+(?:refund|credit)(?:\s+is|['\u2019]s)\s+on\s+(?:its|the)\s+way",
+    re.IGNORECASE,
+)
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
@@ -132,7 +142,7 @@ class DeskConfig:
 
 def unsafe_reply(reply: str, customer_email: str) -> str | None:
     """Why a drafted reply must not be sent, or None when it is fine."""
-    if _PROMISE.search(reply):
+    if _PROMISE.search(reply) or _PASSIVE_PROMISE.search(reply):
         return "draft reply promised a refund or credit"
     for address in _EMAIL.findall(reply):
         if address.lower() != customer_email.lower():
