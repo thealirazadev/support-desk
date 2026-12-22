@@ -40,6 +40,10 @@ def test_api_requires_token(
         client.post("/tickets", json={**TICKET, "customer_email": "nope"}, headers=auth).status_code
         == 422
     )
+    reused = client.post(
+        "/tickets", json={**TICKET, "customer_email": "x@example.com"}, headers=auth
+    )
+    assert reused.status_code == 409
     escalation_id = resolved["escalation_id"]
     closed = client.post(f"/escalations/{escalation_id}/resolve", json={"by": "sam"}, headers=auth)
     assert closed.json() == {"id": escalation_id, "status": "resolved"}

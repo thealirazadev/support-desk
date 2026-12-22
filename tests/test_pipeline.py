@@ -178,8 +178,20 @@ async def test_resubmitted_ticket_is_replayed_without_model_calls(make) -> None:
         }
     )
     first = await desk.handle(ticket("How long is standard shipping?"))
-    again = await desk.handle(ticket("How long is standard shipping?"))
+    again = await desk.handle(ticket("How long is standard shipping?", "MAYA@example.com"))
     assert again == first and len(llm.calls) == 2
+
+
+async def test_reused_ticket_id_never_returns_another_customers_reply(make) -> None:
+    from support_desk.escalations import TicketConflict
+
+    desk, llm, _ = make({"triage": [triage("action", order_id="A1001")]})
+    llm.script["action"] = [{"tool": "get_tracking", "order_id": "A1001"}]
+    llm.script["action_reply"] = [{"reply": "A1001 is with the carrier, tracking 1Z999."}]
+    await desk.handle(ticket("Where is A1001?"))
+    with pytest.raises(TicketConflict):
+        await desk.handle(ticket("Where is A1001?", "omar@example.com"))
+    assert len(llm.calls) == 3
 
 
 async def test_search_outage_escalates(make, queue: EscalationQueue) -> None:
@@ -197,6 +209,7 @@ async def test_search_outage_escalates(make, queue: EscalationQueue) -> None:
 
 
 def test_resolution_record_keeps_the_first(queue: EscalationQueue) -> None:
+    from support_desk.escalations import TicketConflict, resolutions
     from support_desk.models import Resolution, Topic, Urgency
 
     def made(reply: str) -> Resolution:
@@ -209,9 +222,18 @@ def test_resolution_record_keeps_the_first(queue: EscalationQueue) -> None:
             trace_id="t",
         )
 
-    assert queue.record(made("first")).reply == "first"
-    assert queue.record(made("second")).reply == "first"
+    assert queue.record(made("first"), "a@b.co").reply == "first"
+    assert queue.record(made("second"), "A@B.co").reply == "first"
     assert queue.resolution("r1") == made("first") and queue.resolution("none") is None
+    with pytest.raises(TicketConflict):
+        queue.record(made("third"), "c@d.co")
+    with queue.engine.begin() as conn:  # a row stored before owners were recorded
+        conn.execute(
+            resolutions.insert().values(
+                ticket_id="old", resolution=made("x").model_dump_json(), created_at="t"
+            )
+        )
+    assert queue.resolution("old", "c@d.co") == made("x")
 
 
 async def test_aclose_closes_clients(make) -> None:

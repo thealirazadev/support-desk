@@ -60,7 +60,8 @@ For hybrid retrieval, set `SUPPORT_RETRIEVAL=hybrid` with a Postgres `DATABASE_U
 Authenticated routes are rate limited per client address (`SUPPORT_RATE_LIMIT` per minute), and an
 address with 10 failed sign-ins in 5 minutes is refused for a while; both are counted in the
 database so they hold across replicas. `GET /escalations` pages with `limit` and `offset`. Posting
-a ticket id that was already resolved returns the stored resolution without calling the model.
+a ticket id that was already resolved returns the stored resolution without calling the model;
+the same id with a different customer email gets 409, never the first customer's reply.
 `serve --workers N` runs N processes.
 
 ## Run it

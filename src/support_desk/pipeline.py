@@ -8,7 +8,8 @@ Model decisions are proposals. Code enforces the policy on every path:
 * a reply that promises money back is replaced by an escalation;
 * any agent or integration failure (bad output, budget, model or search down) escalates rather
   than erroring out;
-* a ticket id that was already resolved gets the stored resolution back, without model calls.
+* a ticket id that was already resolved gets the stored resolution back, without model calls,
+  but only for the same customer (``TicketConflict`` otherwise).
 
 Database work runs in a worker thread so one slow query never stalls the other tickets.
 """
@@ -156,11 +157,14 @@ class SupportDesk:
         await close(self.llm, self.knowledge, self.orders)
 
     async def handle(self, ticket: Ticket) -> Resolution:
-        if (done := await asyncio.to_thread(self.escalations.resolution, ticket.id)) is not None:
+        email = ticket.customer_email
+        if (
+            done := await asyncio.to_thread(self.escalations.resolution, ticket.id, email)
+        ) is not None:
             metrics_.event("ticket_replayed")
             return done
         resolution = await self._handle(ticket)
-        return await asyncio.to_thread(self.escalations.record, resolution)
+        return await asyncio.to_thread(self.escalations.record, resolution, email)
 
     async def _handle(self, ticket: Ticket) -> Resolution:
         ctx = RunContext(self.llm, self.tracer, Budget(max_calls=self.config.max_model_calls))

@@ -119,5 +119,7 @@ service shuts down.
 
 Every resolution is stored by ticket id. A ticket posted twice (a client retry, a duplicate
 webhook) gets the first resolution back without running the agents again, and two workers
-racing on one ticket keep whichever resolution was stored first. A search or order-system outage
+racing on one ticket keep whichever resolution was stored first. The stored resolution remembers
+whose ticket it was: the same id with a different customer email is refused (409), because the
+first reply can hold that customer's order details. A search or order-system outage
 escalates the ticket to a person instead of returning an error.

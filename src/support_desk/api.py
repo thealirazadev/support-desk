@@ -7,7 +7,8 @@
 Every other route needs ``Authorization: Bearer <SUPPORT_API_TOKEN>`` and is rate limited per
 client address, in the shared database so the limit holds across replicas. Failed sign-ins are
 throttled per address. ``GET /escalations`` pages with ``limit`` (max 500) and ``offset``.
-Posting a ticket id that was already resolved returns the stored resolution.
+Posting a ticket id that was already resolved returns the stored resolution; the same id with a
+different customer email gets 409.
 
 (No ``from __future__ import annotations``: FastAPI resolves the route dependencies at runtime.)
 """
@@ -21,6 +22,7 @@ from pydantic import BaseModel, Field
 from teamcore import RateLimiter, SQLRateLimiter, configure, ping, secret
 from teamcore.web import AuthThrottle, api_caller, health_router, rate_limit, service_app
 
+from .escalations import TicketConflict
 from .models import Resolution, Ticket
 from .pipeline import SupportDesk
 from .settings import Settings, build_desk
@@ -45,7 +47,10 @@ def create_app(
 
     @app.post("/tickets", dependencies=guard)
     async def resolve(ticket: Ticket, _: Annotated[str, Depends(caller)]) -> Resolution:
-        return await desk.handle(ticket)
+        try:
+            return await desk.handle(ticket)
+        except TicketConflict as exc:
+            raise HTTPException(409, "ticket id was already used for another customer") from exc
 
     # Plain functions: FastAPI runs them in its thread pool, off the event loop.
     @app.get("/escalations", dependencies=guard)

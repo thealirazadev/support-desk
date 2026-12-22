@@ -2,8 +2,9 @@
 
 Every escalation lands here with its summary. Every resolution (answer, action or escalation) is
 recorded by ticket id, so a ticket sent twice (a client retry, a duplicate webhook) gets the
-same answer back without running the agents again. Adding the same ticket twice returns the
-existing escalation.
+same answer back without running the agents again; the same id from a different customer is
+refused rather than answered with the first customer's reply. Adding the same ticket twice
+returns the existing escalation.
 
 Stored with SQLAlchemy, so the same code runs on SQLite (one host) and Postgres (shared by every
 API replica).
@@ -64,6 +65,10 @@ _URGENCY = case(
     value=escalations.c.urgency,
     else_=3,
 )
+
+
+class TicketConflict(Exception):
+    """The ticket id was already resolved for a different customer."""
 
 
 def _now() -> str:
@@ -135,27 +140,36 @@ class EscalationQueue:
             ).rowcount
         return updated == 1
 
-    def resolution(self, ticket_id: str) -> Resolution | None:
-        """The resolution already given to this ticket, if any."""
+    def resolution(self, ticket_id: str, customer_email: str | None = None) -> Resolution | None:
+        """The resolution already given to this ticket, if any. With ``customer_email``, a ticket
+        id that was resolved for another customer raises ``TicketConflict`` instead of handing
+        over that customer's reply."""
         with self.engine.connect() as conn:
             raw = conn.execute(
                 select(resolutions.c.resolution).where(resolutions.c.ticket_id == ticket_id)
             ).scalar_one_or_none()
-        return None if raw is None else Resolution.model_validate_json(raw)
+        if raw is None:
+            return None
+        stored = json.loads(raw)
+        owner = stored.pop("customer_email", None)
+        if customer_email and owner and owner.casefold() != customer_email.casefold():
+            raise TicketConflict(f"ticket {ticket_id} was resolved for another customer")
+        return Resolution.model_validate(stored)
 
-    def record(self, resolution: Resolution) -> Resolution:
+    def record(self, resolution: Resolution, customer_email: str) -> Resolution:
         """Store a ticket's resolution; if another worker stored one first, return that one."""
+        stored = {**resolution.model_dump(mode="json"), "customer_email": customer_email}
         try:
             with self.engine.begin() as conn:
                 conn.execute(
                     resolutions.insert().values(
                         ticket_id=resolution.ticket_id,
-                        resolution=resolution.model_dump_json(),
+                        resolution=json.dumps(stored),
                         created_at=_now(),
                     )
                 )
         except IntegrityError:
-            stored = self.resolution(resolution.ticket_id)
-            assert stored is not None
-            return stored
+            found = self.resolution(resolution.ticket_id, customer_email)
+            assert found is not None
+            return found
         return resolution
